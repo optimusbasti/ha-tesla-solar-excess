@@ -1,0 +1,64 @@
+# Automation 1 of 3 — Start Tesla charging when there is enough solar surplus
+#
+# Goal: Only start charging when the surplus is sustained for 3 minutes above
+# the charger-specific threshold (Wallbox ~1500W / Schuko ~800W).
+#
+# Replace all `YOUR_TESLA_*` and `YOUR_SOLAR_*` placeholders with your own
+# entity IDs. See CONFIGURATION.md for the full mapping table.
+#
+# Place this file (or its contents) into one of:
+#   /config/automations.yaml             (single file, append to list)
+#   /config/automations/                 (split-file setup)
+# Then: Developer Tools → YAML → Reload Automations
+#
+# ---------------------------------------------------------------------------
+
+- id: solar_excess_tesla_charge_start
+  alias: "Solar Excess → Tesla charging start"
+  description: >
+    Starts Tesla charging when solar surplus exceeds the dynamic threshold
+    for 3 minutes. Threshold depends on charger type (Wallbox vs Schuko/3pin).
+  triggers:
+    - platform: template
+      value_template: >
+        {{ states('sensor.solar_surplus_available')|float(0)
+           > states('sensor.tesla_min_solar_for_charging')|float(1500) }}
+      for:
+        minutes: 3
+  conditions:
+    # Only charge when the car is at home (avoids triggering at supercharger / work)
+    - condition: state
+      entity_id: device_tracker.YOUR_TESLA_location
+      state: home
+    # Only when cable is plugged in
+    - condition: state
+      entity_id: binary_sensor.YOUR_TESLA_cable_plugged
+      state: "on"
+    # Only when charging is currently OFF (avoid switch-thrashing)
+    - condition: state
+      entity_id: switch.YOUR_TESLA_charging
+      state: "off"
+  actions:
+    # Set charging amps to the recommended value (calculated from surplus W → A)
+    - target:
+        entity_id: number.YOUR_TESLA_charging_amps
+      data:
+        value: "{{ states('sensor.tesla_recommended_amps')|int(5) }}"
+      action: number.set_value
+    # Small delay so the Tesla accepts amps before turning charging on
+    - delay:
+        seconds: 3
+    # Now turn charging on
+    - target:
+        entity_id: switch.YOUR_TESLA_charging
+      action: switch.turn_on
+    # Notify (optional — comment out or replace with your own service)
+    - data:
+        title: "☀️ Tesla solar charging started"
+        message: >
+          {{ states('sensor.solar_surplus_available') }}W surplus →
+          {{ states('sensor.tesla_recommended_amps') }}A
+          ({{ states('sensor.tesla_charger_type') }}).
+          SOC {{ states('sensor.YOUR_TESLA_battery_level') }}%
+      action: notify.YOUR_MOBILE_APP
+  mode: single

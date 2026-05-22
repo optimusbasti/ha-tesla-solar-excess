@@ -1,0 +1,113 @@
+# Template Sensors for Solar-Excess Tesla Charging
+#
+# Place into one of:
+#   /config/configuration.yaml  under the `template:` key
+#   /config/template_sensors_solar.yaml  and include via:
+#       template: !include template_sensors_solar.yaml
+#
+# After deploy:  Developer Tools → YAML → Reload Template Entities
+#
+# These four sensors are what the 3 automations depend on. Adjust the
+# `state` formula in each one to match your own setup (inverter brand,
+# energy meter, etc). See CONFIGURATION.md for the mapping table.
+#
+# ---------------------------------------------------------------------------
+
+- sensor:
+
+    # ===== 1. SOLAR SURPLUS (the heart of the whole thing) =====
+    #
+    # Formula:  surplus = solar_production - house_consumption
+    #
+    # Positive value = power going to grid (or available for car)
+    # Negative value = pulling from grid
+    #
+    # Adjust the two source sensors below to whatever your inverter and
+    # energy meter expose. Examples:
+    #   Fronius:        sensor.fronius_inverter_power, sensor.fronius_smartmeter_power
+    #   SMA:            sensor.sma_total_pv_power, sensor.sma_metering_total_consumption
+    #   Sungrow:        sensor.sungrow_total_dc_power, sensor.sungrow_load_power
+    #   Solaredge:      sensor.solaredge_current_power, sensor.solaredge_load_power
+    #   Shelly EM:      sensor.shelly_em_consumption (single source if no inverter)
+    #   EcoFlow:        sensor.stream_ultra_*_power_pv_sum + house consumption sensor
+    #   Generic dumb:   use your smart-meter's "power_export" - "power_import"
+    #
+    # Unit must end up in Watts. If your sensor is in kW, multiply by 1000.
+
+    - name: "Solar Surplus Available"
+      unique_id: solar_surplus_available
+      unit_of_measurement: "W"
+      device_class: power
+      state_class: measurement
+      state: >
+        {% set solar = states('sensor.YOUR_SOLAR_PRODUCTION_W')|float(0) %}
+        {% set load  = states('sensor.YOUR_HOUSE_CONSUMPTION_W')|float(0) %}
+        {{ (solar - load)|round(0) }}
+      availability: >
+        {{ states('sensor.YOUR_SOLAR_PRODUCTION_W') not in ['unavailable','unknown'] }}
+
+    # ===== 2. RECOMMENDED CHARGING AMPS =====
+    #
+    # Formula:  amps = surplus_W / (voltage * phases)
+    # Default voltage = 230 V (EU). For US single phase use 120 V.
+    #
+    # Note: this is "naive" amps from raw surplus. The dynamic-amps automation
+    # adds a 5 A floor (Tesla min) and 16 A ceiling (EU 1-phase Wallbox max).
+    # If your Wallbox is 3-phase or 32 A, adjust the ceiling in the automation.
+
+    - name: "Tesla Recommended Amps"
+      unique_id: tesla_recommended_amps
+      unit_of_measurement: "A"
+      icon: mdi:flash
+      state: >
+        {% set surplus = states('sensor.solar_surplus_available')|float(0) %}
+        {% set phases = states('sensor.YOUR_TESLA_charger_phases')|int(1) %}
+        {% set voltage = 230 %}
+        {% set divisor = voltage * (phases if phases > 0 else 1) %}
+        {% set amps = (surplus / divisor)|int %}
+        {% if amps < 0 %}0
+        {% elif amps > 16 %}16
+        {% else %}{{ amps }}
+        {% endif %}
+
+    # ===== 3. CHARGER TYPE (Wallbox vs Schuko) =====
+    #
+    # Tesla exposes `charger_phases` — 1 phase = Schuko (Type 2 single-phase),
+    # 2 or 3 phases = Wallbox. This switches the start-threshold dynamically
+    # (Schuko needs less surplus to be useful because it's slower).
+
+    - name: "Tesla Charger Type"
+      unique_id: tesla_charger_type
+      icon: mdi:ev-plug-type2
+      state: >
+        {% set p = states('sensor.YOUR_TESLA_charger_phases')|int(0) %}
+        {% if p >= 2 %}wallbox
+        {% elif p == 1 %}schuko
+        {% else %}unknown
+        {% endif %}
+
+    # ===== 4. MIN SOLAR THRESHOLD FOR STARTING TO CHARGE =====
+    #
+    # The start-automation only fires when surplus exceeds this. We use
+    # a higher threshold for Wallbox because Tesla won't accept less than
+    # ~5 A on a 3-phase connection — anything below means we'd start a
+    # charge that immediately drops back due to under-threshold amps.
+    #
+    # Defaults:
+    #   Wallbox  1500 W   (~6.5A @ 230V single-phase-equivalent)
+    #   Schuko    800 W   (~3.5A @ 230V — minimum reasonable)
+    #
+    # Tune these to your system's typical noise floor and Tesla's actual
+    # behaviour. If your Wallbox is 3-phase and minimum is 6 A per phase,
+    # raise the Wallbox threshold to ~4200 W.
+
+    - name: "Tesla Min Solar For Charging"
+      unique_id: tesla_min_solar_for_charging
+      unit_of_measurement: "W"
+      icon: mdi:solar-power-variant
+      state: >
+        {% set t = states('sensor.tesla_charger_type') %}
+        {% if t == 'wallbox' %}1500
+        {% elif t == 'schuko' %}800
+        {% else %}1500
+        {% endif %}

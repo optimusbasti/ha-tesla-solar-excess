@@ -1,0 +1,35 @@
+# Automation 3 of 3 — Dynamically adjust Tesla charging amps to match surplus
+#
+# Goal: Every 5 minutes while charging, re-calculate optimal amps based on
+# current surplus. As clouds pass or surplus shifts, the Tesla pulls just
+# what the panels produce — no more, no less.
+#
+# ---------------------------------------------------------------------------
+
+- id: solar_dynamic_tesla_amps
+  alias: "Solar Dynamic → Tesla amps adjust"
+  description: >
+    Every 5 min while charging, adjust amps to match the current solar surplus.
+    Clamped to a sensible 5–16A range (EU single-phase Wallbox max).
+  triggers:
+    - platform: time_pattern
+      minutes: "/5"
+  conditions:
+    - condition: state
+      entity_id: device_tracker.YOUR_TESLA_location
+      state: home
+    - condition: state
+      entity_id: switch.YOUR_TESLA_charging
+      state: "on"
+  actions:
+    - target:
+        entity_id: number.YOUR_TESLA_charging_amps
+      data:
+        value: >
+          {% set a = states('sensor.tesla_recommended_amps')|int(5) %}
+          {% if a < 5 %}5
+          {% elif a > 16 %}16
+          {% else %}{{ a }}
+          {% endif %}
+      action: number.set_value
+  mode: single

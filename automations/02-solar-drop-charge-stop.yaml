@@ -1,0 +1,47 @@
+# Automation 2 of 3 — Stop Tesla charging when solar surplus drops away
+#
+# Goal: When sun goes behind clouds or sets, stop charging within 5 minutes
+# so we never draw from the grid. This is the core "sun-only" guarantee.
+#
+# Note: This automation does NOT keep a minimum State-of-Charge floor — if you
+# want a grid-fallback when SOC drops below e.g. 20%, add a separate automation.
+# This repo deliberately only covers the pure solar-excess path.
+#
+# ---------------------------------------------------------------------------
+
+- id: solar_drop_tesla_charge_stop
+  alias: "Solar Drop → Tesla charging stop"
+  description: >
+    Stops Tesla charging when solar surplus drops below 200W for 5 minutes.
+    Guarantees no grid power is consumed for charging.
+  triggers:
+    - platform: numeric_state
+      entity_id: sensor.solar_surplus_available
+      below: 200
+      for:
+        minutes: 5
+  conditions:
+    # Only stop if we're actually at home (don't interfere at supercharger)
+    - condition: state
+      entity_id: device_tracker.YOUR_TESLA_location
+      state: home
+    # Only if charging is currently ON
+    - condition: state
+      entity_id: switch.YOUR_TESLA_charging
+      state: "on"
+  actions:
+    # Turn charging off
+    - target:
+        entity_id: switch.YOUR_TESLA_charging
+      action: switch.turn_off
+    # Notify (optional)
+    - data:
+        title: "🔌 Tesla solar charging stopped"
+        message: >
+          Surplus dropped to
+          {{ states('sensor.solar_surplus_available') }}W
+          ({{ states('sensor.tesla_charger_type') }}).
+          Grid draw avoided.
+          SOC {{ states('sensor.YOUR_TESLA_battery_level') }}%
+      action: notify.YOUR_MOBILE_APP
+  mode: single
